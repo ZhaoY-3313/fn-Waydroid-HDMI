@@ -1,0 +1,9 @@
+# 构建上下文只要 Dockerfile + scripts/，别把 3GB 的镜像和用户数据送给 daemon
+data/
+images/
+downloads/
+screenshots/
+*.log
+*.tgz
+.env
+.git/

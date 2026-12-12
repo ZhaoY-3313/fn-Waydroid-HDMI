@@ -1,0 +1,109 @@
+# =============================================================================
+# Waydroid-only HDMI 电视主机（cage + Waydroid ATV + PipeWire）
+#
+#   1) 把 system.img / vendor.img 放进 ./images/
+#   2) 可选：cp .env.example .env  然后按需改
+#   3) docker compose up -d --build
+#
+# 一份文件同时覆盖两种遥控器：
+#   * 2.4G USB 接收器 —— 接收器就是普通 USB HID，插上即用（见 24g 覆盖文件）
+#   * 蓝牙遥控器     —— 在宿主机 fnOS 上配对，配对后同样是 /dev/input/eventX
+# 两者在容器里走的是同一条输入通路（/dev/input -> libinput -> Android），
+# 所以不需要两套 stack；只想要显式命名时再叠加两个覆盖文件。
+#
+# 另一台电脑上部署时不需要手动做任何 modprobe / 建节点 / 分配 GPU 卡号：
+#   * binderfs 与 /dev/fuse、/dev/uhid、/dev/net/tun、/dev/loop* 由容器自己准备
+#   * 内核模块（binder_linux / xfrm_* / fuse）由入口脚本按需加载
+#   * DRM 卡号与 HDMI 音频 sink 自动探测，不再写死 card0 / "DisplayPort 1"
+# =============================================================================
+name: waydroid-hdmi
+
+services:
+  waydroid-hdmi:
+    build:
+      context: .
+      args:
+        WAYDROID_REPO_DIST: ${WAYDROID_REPO_DIST:-noble}
+    image: fnos-waydroid-hdmi:atv
+    container_name: waydroid-hdmi
+    hostname: waydroid-hdmi
+
+    # Waydroid 在容器里再跑一个 LXC，需要完整的设备与权限面。
+    privileged: true
+    security_opt:
+      - apparmor=unconfined
+      - seccomp=unconfined
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    # 不再列 devices: —— 宿主机若缺 /dev/fuse、/dev/uhid 等节点，
+    # `devices:` 会让 compose 直接报 "error gathering device information"。
+    # 这里改成入口脚本按需 mknod，缺什么补什么，不会卡在启动前。
+
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # Android 内部时区（与宿主 TZ 分开，因为 Android 只认 setprop）
+      ANDROID_TZ: ${ANDROID_TZ:-Asia/Shanghai}
+      # Android 系统语言。镜像默认是 en-US，这里锚到中文，装完直接中文界面。
+      # 想用英文写 en-US；留空则保持镜像默认、不做任何改动。
+      ANDROID_LOCALE: ${ANDROID_LOCALE:-zh-Hans-CN}
+      # GAPPS / VANILLA / FOSS —— 只在首次 `waydroid init` 时使用
+      SYSTEM_TYPE: ${SYSTEM_TYPE:-GAPPS}
+      # auto = 自动挑 HDMI/DisplayPort 那一路的 sink；也可写 "DisplayPort 1"
+      HDMI_SINK_MATCH: ${HDMI_SINK_MATCH:-auto}
+      # auto = 自动找接了电视的那块 DRM 卡；也可写 card0 / card1
+      DRM_CARD: ${DRM_CARD:-auto}
+      # 空 = 跟电视 EDID 的首选模式走（推荐）
+      FORCE_WIDTH: ${FORCE_WIDTH:-}
+      FORCE_HEIGHT: ${FORCE_HEIGHT:-}
+      # 1 = 额外用 `wm size` 强制 Android 逻辑分辨率
+      WM_SIZE: ${WM_SIZE:-0}
+      # usb / bluetooth / auto —— 只影响日志与体检输出，输入通路是同一条
+      INPUT_MODE: ${INPUT_MODE:-auto}
+      # 1 = 自动跳过 ATV 首启向导（标记置 1 + 禁用 setupwraith）
+      # 想自己走一遍向导就设 0，之后用 `pm enable com.google.android.tungsten.setupwraith`
+      SKIP_ATV_SETUP: ${SKIP_ATV_SETUP:-1}
+
+    volumes:
+      # Android 系统数据（overlay / cfg / 日志）
+      - ${WAYDROID_DATA:-./data}:/var/lib/waydroid
+      # Android 的 /data（用户装的 app、设置、登录态）。
+      # Waydroid 默认把它放在容器里的 /root/.local/share/waydroid/data，也就是
+      # 容器可写层 —— 一重建容器 app 就全没了。这里用「命名卷」而不是宿主目录
+      # bind：命名卷是 root:root 的普通目录，语义跟原来一致（实测宿主目录
+      # bind 进来会带 1000:1000 的属主，system_server 起不来，Android 卡在首启）。
+      - waydroid-userdata:/root/.local/share/waydroid/data
+      # system.img + vendor.img 放这里，首次 init 直接用，不走网络
+      - ${IMAGES_DIR:-./images}:/usr/share/waydroid-extra/images:ro
+      # 显示：cage 走 KMS，gralloc.gbm 用 renderD* 节点
+      - /dev/dri:/dev/dri
+      # 输入：USB 键盘鼠标、2.4G 接收器、蓝牙 HID 全部落在这里
+      - /dev/input:/dev/input
+      # 音频：Android -> PipeWire -> HDMI/DP PCM
+      - /dev/snd:/dev/snd
+      # libinput 需要 udev 数据库才能正确识别设备
+      - /run/udev:/run/udev:ro
+      # 只读引用宿主内核模块，入口脚本据此 modprobe（binder / xfrm / fuse）
+      - /lib/modules:/lib/modules:ro
+      # 截图：注意不能挂在 /var/lib/waydroid 里面 —— 父目录已经被上面的
+      # data 卷占了，嵌套 bind 会被吞掉，截图会悄悄写进 data/ 里。
+      - ${SCREENSHOT_DIR:-./screenshots}:/screenshots
+
+    tmpfs:
+      - /run:rw,nosuid,nodev,mode=755,size=512m
+      - /tmp:rw,nosuid,nodev,mode=1777,size=1g
+    shm_size: 2gb
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Android + 合成器 + PipeWire，实测 1.2–1.8 GB
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  # Android /data。`docker compose down` 不会删它，只有 down -v 才会。
+  waydroid-userdata:

@@ -1,0 +1,17 @@
+# =============================================================================
+# 变体 A：2.4G USB 接收器遥控器（叠加在 docker-compose.yml 上）
+#
+#   docker compose -f docker-compose.yml -f docker-compose.24g-dongle.yml up -d
+#
+# 说明：2.4G 遥控器的接收器就是一个标准 USB HID 复合设备（键盘 + 鼠标 +
+# Consumer Control），插上宿主机就出现 /dev/input/eventX，容器天然可见。
+# 它不需要配对、也不需要蓝牙栈，所以这里除了打个标记之外没有额外动作 ——
+# 之前踩过的「ATV 向导卡在蓝牙配对」也已由 waydroid-ui.sh 里的
+# `atv.setup.bt_remote_pairing=false` 处理掉了。
+# =============================================================================
+services:
+  waydroid-hdmi:
+    environment:
+      INPUT_MODE: usb
+    labels:
+      com.waydroid-hdmi.remote: "2.4g-usb-dongle"

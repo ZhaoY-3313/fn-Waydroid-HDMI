@@ -1,0 +1,26 @@
+# =============================================================================
+# 变体 B：蓝牙遥控器（叠加在 docker-compose.yml 上）
+#
+#   docker compose -f docker-compose.yml -f docker-compose.bt-remote.yml up -d
+#
+# 蓝牙配对必须在「宿主机」做，容器里没有蓝牙栈（Android 侧的蓝牙在 Waydroid
+# 里是空实现，容器里也不跑 bluez）。配对完成后遥控器就是一个普通 evdev 设备，
+# 通过 /dev/input 进入容器，和 2.4G 接收器完全一样。
+#
+# 宿主机上先配对一次（只需一次，之后自动重连）：
+#   bluetoothctl
+#     power on
+#     agent on
+#     default-agent
+#     scan on
+#     pair   XX:XX:XX:XX:XX:XX
+#     trust  XX:XX:XX:XX:XX:XX     # 关键：不 trust 的话重启后不会自动连
+#     connect XX:XX:XX:XX:XX:XX
+# 然后用 docker exec waydroid-hdmi kiosk-status.sh 确认 input 列表里多出设备。
+# =============================================================================
+services:
+  waydroid-hdmi:
+    environment:
+      INPUT_MODE: bluetooth
+    labels:
+      com.waydroid-hdmi.remote: "bluetooth-hid"

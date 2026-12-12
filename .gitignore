@@ -1,0 +1,13 @@
+# Android 镜像（几十 GB，自己下）
+images/
+downloads/
+*.img
+*.zip.part*
+
+# Waydroid 运行时目录
+data/
+screenshots/
+
+# 本地配置
+.env
+*.log

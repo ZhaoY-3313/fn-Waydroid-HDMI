@@ -1,0 +1,4 @@
+# 脚本必须是 LF，CRLF 会让 bash 报 "set: pipefail: invalid option"
+* text=auto eol=lf
+*.sh  text eol=lf
+Dockerfile text eol=lf
